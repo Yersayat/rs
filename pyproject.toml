@@ -1,0 +1,24 @@
+[project]
+name = "oil-movement-desktop"
+version = "0.1.0"
+description = "Desktop app for oil movement and shipment accounting"
+requires-python = ">=3.13"
+dependencies = [
+    "PySide6>=6.8",
+    "SQLAlchemy>=2.0",
+    "alembic>=1.13",
+    "pyodbc>=5.2",
+    "python-dotenv>=1.0",
+]
+
+[project.scripts]
+oil-movement = "oil_movement_app.main:main"
+rsclient = "oil_movement_app.rsclient_main:main"
+rsoperations = "oil_movement_app.rsoperations_main:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[build-system]
+requires = ["setuptools>=75", "wheel"]
+build-backend = "setuptools.build_meta"
