@@ -168,7 +168,12 @@ class RSClientWindow(QMainWindow):
         if operation is None or operation.status != OperationStatus.OPEN.value:
             self._show_info("Выберите открытую операцию")
             return
-        dialog = RSClientCloseDialog(operation.start_time, self)
+        dialog = RSClientCloseDialog(
+            operation.start_time,
+            operation.mass_source,
+            operation.mass_destination,
+            self,
+        )
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         try:

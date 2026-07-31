@@ -61,6 +61,14 @@ class RSClientOperationDialog(QDialog):
         self.end_time.setDisplayFormat("dd.MM.yy HH:mm")
         self.end_time.setEnabled(False)
 
+        self.mass_source = QDoubleSpinBox()
+        self.mass_destination = QDoubleSpinBox()
+        for field in (self.mass_source, self.mass_destination):
+            field.setRange(0, 1_000_000_000)
+            field.setDecimals(3)
+            field.setGroupSeparatorShown(True)
+            field.setSuffix(" тн")
+
         self.incomplete = QCheckBox("Незаконченная операция")
         self.incomplete.setChecked(True)
         self.incomplete.toggled.connect(lambda checked: self.end_time.setEnabled(not checked))
@@ -100,6 +108,8 @@ class RSClientOperationDialog(QDialog):
             "transport_type": direction.transport_type,
             "start_time": start_time,
             "end_time": end_time,
+            "mass_source": self._optional_mass(self.mass_source),
+            "mass_destination": self._optional_mass(self.mass_destination),
         }
 
     def _toolbar(self) -> QToolBar:
@@ -172,6 +182,8 @@ class RSClientOperationDialog(QDialog):
         form.addRow("Направление", self.direction)
         form.addRow("Время начала операции", self.start_time)
         form.addRow("Время окончания операции", self.end_time)
+        form.addRow("Масса по источнику", self.mass_source)
+        form.addRow("Масса по приемнику", self.mass_destination)
         form.addRow("", self.incomplete)
 
         layout.addWidget(header)
@@ -259,9 +271,21 @@ class RSClientOperationDialog(QDialog):
                 tree.setCurrentItem(item)
                 return
 
+    @staticmethod
+    def _optional_mass(field: QDoubleSpinBox) -> Decimal | None:
+        if field.value() == 0:
+            return None
+        return Decimal(str(field.value()))
+
 
 class RSClientCloseDialog(QDialog):
-    def __init__(self, operation_start: datetime, parent=None) -> None:
+    def __init__(
+        self,
+        operation_start: datetime,
+        mass_source: Decimal | None = None,
+        mass_destination: Decimal | None = None,
+        parent=None,
+    ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Закрыть операцию")
         self.resize(420, 220)
@@ -276,6 +300,11 @@ class RSClientCloseDialog(QDialog):
             field.setRange(0, 1_000_000_000)
             field.setDecimals(3)
             field.setGroupSeparatorShown(True)
+            field.setSuffix(" тн")
+        if mass_source is not None:
+            self.mass_source.setValue(float(mass_source))
+        if mass_destination is not None:
+            self.mass_destination.setValue(float(mass_destination))
 
         form = QFormLayout()
         form.addRow("Время начала", QLabel(operation_start.strftime("%d.%m.%y %H:%M")))
@@ -296,6 +325,12 @@ class RSClientCloseDialog(QDialog):
     def values(self) -> dict:
         return {
             "end_time": self.end_time.dateTime().toPython(),
-            "mass_source": Decimal(str(self.mass_source.value())),
-            "mass_destination": Decimal(str(self.mass_destination.value())),
+            "mass_source": self._optional_mass(self.mass_source),
+            "mass_destination": self._optional_mass(self.mass_destination),
         }
+
+    @staticmethod
+    def _optional_mass(field: QDoubleSpinBox) -> Decimal | None:
+        if field.value() == 0:
+            return None
+        return Decimal(str(field.value()))

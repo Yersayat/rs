@@ -97,6 +97,8 @@ class OperationRepository:
         registration_type: str,
         start_time: datetime,
         end_time: datetime | None = None,
+        mass_source: Decimal | None = None,
+        mass_destination: Decimal | None = None,
         operator_name: str,
     ) -> MovementOperation:
         operation = MovementOperation(
@@ -109,6 +111,8 @@ class OperationRepository:
             registration_type=registration_type,
             start_time=start_time,
             end_time=end_time,
+            mass_source=mass_source,
+            mass_destination=mass_destination,
             status="closed" if end_time is not None else "open",
             created_by=operator_name,
             closed_by=operator_name if end_time is not None else None,

@@ -18,6 +18,8 @@ class MovementOperationDraft:
     transport_type: str
     start_time: datetime
     end_time: datetime | None = None
+    mass_source: Decimal | None = None
+    mass_destination: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -57,6 +59,8 @@ class MovementOperationService:
             registration_type=RegistrationType.COMMON.value,
             start_time=draft.start_time,
             end_time=draft.end_time,
+            mass_source=draft.mass_source,
+            mass_destination=draft.mass_destination,
             operator_name=operator_name,
         )
 
