@@ -24,10 +24,16 @@ from PySide6.QtWidgets import (
 )
 
 from oil_movement_app.db import session_scope
+from oil_movement_app.domain.enums import OperationStatus
 from oil_movement_app.models.domain import MovementOperation
 from oil_movement_app.repositories import OperationRepository
+from oil_movement_app.services.operation_service import (
+    MovementCloseDraft,
+    MovementOperationDraft,
+    MovementOperationService,
+)
 from oil_movement_app.services.product_provider import StubProductProvider
-from oil_movement_app.ui.formatting import fmt_decimal
+from oil_movement_app.ui.formatting import fmt_decimal, status_text
 from oil_movement_app.ui.rsclient_dialogs import RSClientCloseDialog, RSClientOperationDialog
 
 
@@ -78,7 +84,9 @@ class RSClientWindow(QMainWindow):
         toolbar.setMovable(False)
         self.addToolBar(toolbar)
         toolbar.addAction(self._action("Выход", self.close, style.standardIcon(QStyle.SP_DialogCloseButton)))
-        toolbar.addAction(self._action("Смена пользователя", self.show_user, style.standardIcon(QStyle.SP_FileDialogDetailedView)))
+        toolbar.addAction(
+            self._action("Смена пользователя", self.show_user, style.standardIcon(QStyle.SP_FileDialogDetailedView))
+        )
         toolbar.addSeparator()
         toolbar.addAction(self._action("Добавить", self.add_operation, style.standardIcon(QStyle.SP_FileDialogNewFolder)))
         toolbar.addAction(self._action("Закрыть", self.close_operation, style.standardIcon(QStyle.SP_DialogApplyButton)))
@@ -148,28 +156,29 @@ class RSClientWindow(QMainWindow):
             dialog = RSClientOperationDialog(directions, self.product_provider, self)
             if dialog.exec() != QDialog.DialogCode.Accepted:
                 return
-            values = dialog.values()
-            end_time = values.pop("end_time")
+            draft = MovementOperationDraft(**dialog.values())
             with session_scope() as session:
-                repo = OperationRepository(session)
-                operation = repo.open_operation(**values, operator_name=self.operator_name)
-                if end_time is not None:
-                    repo.close_operation(operation.id, end_time=end_time, operator_name=self.operator_name)
+                MovementOperationService(OperationRepository(session)).open_operation(draft, self.operator_name)
             self.refresh()
         except Exception as exc:
             self._show_error(exc)
 
     def close_operation(self) -> None:
         operation = self._selected_operation()
-        if operation is None or operation.status != "open":
+        if operation is None or operation.status != OperationStatus.OPEN.value:
             self._show_info("Выберите открытую операцию")
             return
         dialog = RSClientCloseDialog(operation.start_time, self)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         try:
+            draft = MovementCloseDraft(**dialog.values())
             with session_scope() as session:
-                OperationRepository(session).close_operation(operation.id, **dialog.values(), operator_name=self.operator_name)
+                MovementOperationService(OperationRepository(session)).close_operation(
+                    operation.id,
+                    draft,
+                    self.operator_name,
+                )
             self.refresh()
         except Exception as exc:
             self._show_error(exc)
@@ -198,7 +207,7 @@ class RSClientWindow(QMainWindow):
                 self.journal.addTopLevelItem(product_item)
             item = QTreeWidgetItem(self._row(operation))
             item.setData(0, Qt.UserRole, operation.id)
-            if operation.status == "open":
+            if operation.status == OperationStatus.OPEN.value:
                 item.setForeground(0, Qt.GlobalColor.darkRed)
             product_item.addChild(item)
         self.journal.expandAll()
@@ -215,7 +224,7 @@ class RSClientWindow(QMainWindow):
             fmt_decimal(operation.mass_source),
             fmt_decimal(operation.mass_destination),
             fmt_decimal(delta),
-            {"open": "Открыта", "closed": "Передана в RSOperations", "documented": "Оформлена"}.get(operation.status, operation.status),
+            status_text(operation.status),
         ]
 
     def _selected_operation(self) -> MovementOperation | None:

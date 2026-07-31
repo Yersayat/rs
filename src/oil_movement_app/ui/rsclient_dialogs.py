@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal
 
 from PySide6.QtCore import QDateTime, Qt
 from PySide6.QtWidgets import (
@@ -9,9 +10,11 @@ from PySide6.QtWidgets import (
     QDateTimeEdit,
     QDialog,
     QDialogButtonBox,
+    QDoubleSpinBox,
     QFormLayout,
     QHBoxLayout,
     QLabel,
+    QMessageBox,
     QPushButton,
     QToolBar,
     QTreeWidget,
@@ -71,18 +74,30 @@ class RSClientOperationDialog(QDialog):
         self._tank_changed(self.tank.currentText())
         self._direction_changed(self.direction.currentIndex())
 
+    def accept(self) -> None:
+        if not self._directions:
+            QMessageBox.warning(self, "Ошибка", "Нет активных направлений операции")
+            return
+        start_time = self.start_time.dateTime().toPython()
+        end_time = None if self.incomplete.isChecked() else self.end_time.dateTime().toPython()
+        if start_time > datetime.now():
+            QMessageBox.warning(self, "Ошибка", "Время начала не может быть в будущем")
+            return
+        if end_time is not None and end_time <= start_time:
+            QMessageBox.warning(self, "Ошибка", "Время окончания должно быть позже времени начала")
+            return
+        super().accept()
+
     def values(self) -> dict:
         direction = self._directions[self.direction.currentIndex()]
         start_time = self.start_time.dateTime().toPython()
         end_time = None if self.incomplete.isChecked() else self.end_time.dateTime().toPython()
         return {
-            "shift_date": start_time.date(),
             "source_name": f"Резервуар №{self.tank.currentText()}",
             "destination_name": direction.destination_name,
             "product_name": self.product_panel.text(),
             "route": direction.name,
             "transport_type": direction.transport_type,
-            "registration_type": "Common",
             "start_time": start_time,
             "end_time": end_time,
         }
@@ -94,11 +109,17 @@ class RSClientOperationDialog(QDialog):
         close_btn.clicked.connect(self.reject)
         refresh_btn = QPushButton("Обновить")
         refresh_btn.clicked.connect(lambda: self._tank_changed(self.tank.currentText()))
+        add_btn = QPushButton("Добавить в список создания")
+        add_btn.setEnabled(False)
+        delete_btn = QPushButton("Удалить из списка создания")
+        delete_btn.setEnabled(False)
         create_btn = QPushButton("Создать")
         create_btn.clicked.connect(self.accept)
         toolbar.addWidget(close_btn)
         toolbar.addWidget(refresh_btn)
         toolbar.addSeparator()
+        toolbar.addWidget(add_btn)
+        toolbar.addWidget(delete_btn)
         toolbar.addWidget(create_btn)
         return toolbar
 
@@ -137,7 +158,7 @@ class RSClientOperationDialog(QDialog):
 
     def _operation_panel(self) -> QWidget:
         panel = QWidget()
-        panel.setFixedWidth(260)
+        panel.setFixedWidth(280)
         panel.setObjectName("sidePanel")
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(8, 8, 8, 8)
@@ -243,15 +264,24 @@ class RSClientCloseDialog(QDialog):
     def __init__(self, operation_start: datetime, parent=None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Закрыть операцию")
-        self.resize(420, 180)
+        self.resize(420, 220)
 
         self.end_time = QDateTimeEdit(QDateTime.currentDateTime())
         self.end_time.setCalendarPopup(True)
         self.end_time.setDisplayFormat("dd.MM.yy HH:mm")
 
+        self.mass_source = QDoubleSpinBox()
+        self.mass_destination = QDoubleSpinBox()
+        for field in (self.mass_source, self.mass_destination):
+            field.setRange(0, 1_000_000_000)
+            field.setDecimals(3)
+            field.setGroupSeparatorShown(True)
+
         form = QFormLayout()
         form.addRow("Время начала", QLabel(operation_start.strftime("%d.%m.%y %H:%M")))
         form.addRow("Время окончания", self.end_time)
+        form.addRow("Масса по источнику, тн", self.mass_source)
+        form.addRow("Масса по приемнику, тн", self.mass_destination)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.button(QDialogButtonBox.Ok).setText("Закрыть")
@@ -266,6 +296,6 @@ class RSClientCloseDialog(QDialog):
     def values(self) -> dict:
         return {
             "end_time": self.end_time.dateTime().toPython(),
-            "mass_source": None,
-            "mass_destination": None,
+            "mass_source": Decimal(str(self.mass_source.value())),
+            "mass_destination": Decimal(str(self.mass_destination.value())),
         }

@@ -4,8 +4,7 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import select
-from sqlalchemy.orm import selectinload
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from oil_movement_app.models.domain import AuditEvent, MovementOperation, OperationDirectionRef, ShipmentDocument
 
@@ -23,23 +22,38 @@ class OperationRepository:
         )
         return list(self.session.scalars(stmt))
 
-    def list_ready_for_shipment(self, shift_date: date) -> list[MovementOperation]:
+    def get_operation(self, operation_id: str) -> MovementOperation | None:
         stmt = (
             select(MovementOperation)
-            .where(MovementOperation.shift_date == shift_date)
-            .where(MovementOperation.status == "closed")
+            .where(MovementOperation.id == operation_id)
             .options(selectinload(MovementOperation.shipment_document))
-            .order_by(MovementOperation.end_time.desc())
         )
-        return list(self.session.scalars(stmt))
+        return self.session.scalar(stmt)
 
-    def list_documented_for_day(self, shift_date: date) -> list[MovementOperation]:
+    def list_by_units(
+        self,
+        shift_date: date,
+        source_name: str,
+        destination_name: str,
+        *,
+        include_open: bool = True,
+    ) -> list[MovementOperation]:
+        statuses = ["open", "closed"] if include_open else ["closed"]
         stmt = (
             select(MovementOperation)
             .where(MovementOperation.shift_date == shift_date)
-            .where(MovementOperation.status == "documented")
+            .where(MovementOperation.status.in_(statuses))
+            .where(
+                (
+                    (MovementOperation.source_name == source_name)
+                    & (MovementOperation.destination_name == destination_name)
+                )
+                | (
+                    (MovementOperation.source_name == destination_name)
+                    & (MovementOperation.destination_name == source_name)
+                )
+            )
             .options(selectinload(MovementOperation.shipment_document))
-            .order_by(MovementOperation.end_time.desc())
         )
         return list(self.session.scalars(stmt))
 
@@ -57,7 +71,7 @@ class OperationRepository:
             .where(MovementOperation.shift_date == shift_date)
             .where(MovementOperation.status == "closed")
             .options(selectinload(MovementOperation.shipment_document))
-            .order_by(MovementOperation.start_time)
+            .order_by(MovementOperation.end_time.desc())
         )
         return list(self.session.scalars(stmt))
 

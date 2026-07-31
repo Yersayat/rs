@@ -24,8 +24,10 @@ from PySide6.QtWidgets import (
 )
 
 from oil_movement_app.db import session_scope
+from oil_movement_app.domain.enums import OperationStatus
 from oil_movement_app.models.domain import MovementOperation
 from oil_movement_app.repositories import OperationRepository
+from oil_movement_app.services.operation_service import MovementOperationService, ShipmentDocumentDraft
 from oil_movement_app.ui.formatting import fmt_decimal, transport_text
 from oil_movement_app.ui.rsoperations_dialogs import OperationProcessDialog
 
@@ -35,11 +37,14 @@ class RSOperationsWindow(QMainWindow):
         "Начало операции",
         "Время окончания",
         "Маршрут",
-        "Масса",
-        "Время",
-        "Тип операции",
-        "Источник",
-        "Приемник",
+        "Масса Брутто",
+        "Масса Нетто",
+        "Время готовности документов",
+        "Плотность при НУ",
+        "Плотность",
+        "Температура",
+        "Объем",
+        "Кол-во вагоноцистерн",
         "Статус",
     ]
 
@@ -134,38 +139,45 @@ class RSOperationsWindow(QMainWindow):
             self.operations = OperationRepository(session).list_operations_board(self._selected_day())
         self._fill_nav()
         self._fill_board()
-        pending = len([item for item in self.operations if item.status == "closed"])
+        pending = len([item for item in self.operations if item.status == OperationStatus.CLOSED.value])
         self.status_label.setText(f"{self._selected_day():%d.%m.%Y} - {len(self.operations)} операций, необработано: {pending}")
 
     def process_operation(self) -> None:
         operation = self._selected_operation()
-        if operation is None or operation.status != "closed":
+        if operation is None or operation.status != OperationStatus.CLOSED.value:
             self._show_info("Выберите красную необработанную операцию")
             return
         dialog = OperationProcessDialog(operation, self)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         try:
+            draft = ShipmentDocumentDraft(**dialog.values())
             with session_scope() as session:
-                OperationRepository(session).prepare_shipment(operation.id, **dialog.values(), operator_name=self.operator_name)
+                MovementOperationService(OperationRepository(session)).document_shipment(
+                    operation.id,
+                    draft,
+                    self.operator_name,
+                )
             self.refresh()
         except Exception as exc:
             self._show_error(exc)
 
     def _fill_nav(self) -> None:
         self.nav.clear()
-        root = QTreeWidgetItem(["Отгрузка"])
-        self.nav.addTopLevelItem(root)
+        receipts = QTreeWidgetItem(["Поступление"])
+        shipments = QTreeWidgetItem(["Отгрузка"])
+        self.nav.addTopLevelItems([receipts, shipments])
         for transport in sorted({operation.transport_type for operation in self.operations}):
             transport_item = QTreeWidgetItem([transport_text(transport)])
-            root.addChild(transport_item)
+            shipments.addChild(transport_item)
             for operation in [item for item in self.operations if item.transport_type == transport]:
-                label = f"<{operation.route or '-'}> {operation.source_name} - {operation.start_time:%d.%m %H:%M}"
+                product_item = self._find_or_add_child(transport_item, operation.product_name or "Без продукта")
+                label = f"<{operation.route or '-'}> ({operation.start_time:%d.%m %H:%M} - {operation.end_time:%d.%m %H:%M})"
                 child = QTreeWidgetItem([label])
                 child.setData(0, Qt.UserRole, operation.id)
-                if operation.status == "closed":
+                if operation.status == OperationStatus.CLOSED.value:
                     child.setForeground(0, Qt.GlobalColor.red)
-                transport_item.addChild(child)
+                product_item.addChild(child)
         self.nav.expandAll()
 
     def _fill_board(self) -> None:
@@ -182,7 +194,7 @@ class RSOperationsWindow(QMainWindow):
             product_item = self._find_or_add_child(transport_item, operation.product_name or "Без продукта")
             item = QTreeWidgetItem(self._row(operation))
             item.setData(0, Qt.UserRole, operation.id)
-            if operation.status == "closed":
+            if operation.status == OperationStatus.CLOSED.value:
                 for column in range(len(self.columns)):
                     item.setForeground(column, Qt.GlobalColor.red)
             product_item.addChild(item)
@@ -190,18 +202,19 @@ class RSOperationsWindow(QMainWindow):
 
     def _row(self, operation: MovementOperation) -> list[str]:
         document = operation.shipment_document
-        mass = document.gross_mass if document else None
-        time = document.documents_ready_time.strftime("%d.%m.%y %H:%M") if document else ""
         return [
             operation.start_time.strftime("%d.%m.%y %H:%M"),
             operation.end_time.strftime("%d.%m.%y %H:%M") if operation.end_time else "",
             operation.route or "",
-            fmt_decimal(mass),
-            time,
-            "Оформление" if document else "",
-            operation.source_name,
-            operation.destination_name,
-            "Не обработана" if operation.status == "closed" else "Обработана",
+            fmt_decimal(document.gross_mass if document else operation.mass_destination),
+            fmt_decimal(document.net_mass if document else None),
+            document.documents_ready_time.strftime("%d.%m.%y %H:%M") if document else "",
+            fmt_decimal(document.density_standard, 4) if document else "",
+            fmt_decimal(document.density, 4) if document else "",
+            fmt_decimal(document.temperature) if document else "",
+            fmt_decimal(document.volume) if document else "",
+            "" if document is None or document.railcar_count is None else str(document.railcar_count),
+            "Не обработана" if operation.status == OperationStatus.CLOSED.value else "Обработана",
         ]
 
     def _selected_operation(self) -> MovementOperation | None:
@@ -232,7 +245,7 @@ class RSOperationsWindow(QMainWindow):
         return action
 
     def links_placeholder(self) -> None:
-        self._show_info("Связи будут нужны, если будем связывать несколько резервуарных операций в один маршрут.")
+        self._show_info("Связи понадобятся, когда будем объединять несколько резервуарных движений в один маршрут.")
 
     def _show_error(self, exc: Exception) -> None:
         QMessageBox.critical(self, "Ошибка", str(exc))
